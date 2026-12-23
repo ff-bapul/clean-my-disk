@@ -987,4 +987,56 @@ mod tests {
         assert_eq!(h.state().largest.len(), 2);
         assert_eq!(h.state().reports[0].moved, 9_000);
     }
+
+    /// Draws the pictures in the README: APP_SHOTS=docs cargo test readme_pictures
+    #[test]
+    fn readme_pictures() {
+        let file = |path: &str, size: u64, days: u64| FileInfo {
+            path: Path::new("/Users/sam").join(path),
+            size,
+            modified: SystemTime::now() - Duration::from_secs(days * 86_400),
+        };
+        let group = |size, paths: &[(&str, u64)]| Group {
+            hash: blake3::hash(b""),
+            size,
+            files: paths.iter().map(|(path, days)| file(path, size, *days)).collect(),
+        };
+        let scan = Scan {
+            groups: vec![
+                group(734_000_000, &[("Movies/Beach trip.mov", 420), ("Downloads/Beach trip.mov", 90)]),
+                group(48_200_000, &[
+                    ("Downloads/Annual report.pdf", 60),
+                    ("Downloads/Annual report (1).pdf", 41),
+                    ("Downloads/Annual report (2).pdf", 12),
+                ]),
+                group(6_700_000, &[("Pictures/Sunset.jpg", 800), ("Pictures/Sunset copy.jpg", 300)]),
+            ],
+            largest: vec![
+                file("Downloads/Old laptop backup.zip", 18_400_000_000, 1200),
+                file("Movies/Wedding, full version.mov", 9_700_000_000, 700),
+                file("Downloads/Installer.dmg", 6_100_000_000, 210),
+                file("Documents/Virtual machine.img", 4_300_000_000, 95),
+                file("Movies/Beach trip.mov", 734_000_000, 420),
+                file("Downloads/Beach trip.mov", 734_000_000, 90),
+                file("Music/Recording session.wav", 512_000_000, 33),
+            ],
+            files_seen: 18_243,
+            warnings: Vec::new(),
+        };
+        let mut app = App::new(|_| unreachable!());
+        app.set_folders(vec!["/Users/sam".into()]);
+        app.show_scan(scan);
+        let mut h = Harness::builder()
+            .with_size([900.0, 530.0])
+            .with_pixels_per_point(2.0)
+            .build_state(|ctx, app: &mut App| app.show(ctx), app);
+        set_style(&h.ctx);
+        h.run_steps(3);
+        assert_eq!(h.state().ticked().0, 3);
+        shot(&mut h, "duplicates.png");
+        h.state_mut().tab = Tab::Biggest;
+        h.state_mut().largest[0].1 = true;
+        h.run_steps(3);
+        shot(&mut h, "biggest-files.png");
+    }
 }
