@@ -1,0 +1,22 @@
+[package]
+name = "clean_my_disk"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+anyhow = "1.0.105"
+blake3 = "1.8.9"
+clap = { version = "4.6.10", features = ["derive"] }
+eframe = "0.33.3"
+rayon = "1.12.0"
+rfd = "0.17.2"
+sysinfo = { version = "0.38.4", default-features = false, features = ["disk"] }
+trash = "5.4.2"
+walkdir = "3.1.1"
+
+[dev-dependencies]
+egui_kittest = { version = "0.33.3", features = ["wgpu", "snapshot"] }
+tempfile = "3.27.0"
+
+[profile.release]
+strip = true
