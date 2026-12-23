@@ -46,8 +46,76 @@ cargo run --release -- ~/Downloads --apply    # move ALL extras to the Trash
   `Cargo.toml`, `package.json`, `pyproject.toml` or `go.mod`), unless `--all` is given.
 - Symlinks, hard links (on macOS and Linux) and iCloud files that are not downloaded.
 
-Files are compared by size, then a hash of the first 16 KB, then a BLAKE3 hash of the
-whole file. Both copies are hashed again just before one is moved.
+## System design
+
+```mermaid
+flowchart TD
+    A[Folders or a whole drive] --> B[Walk the folders and skip protected ones]
+    B --> C[Group files by size]
+    C --> L[Biggest files: the 500 largest]
+    C -->|same size| D[Hash the first 16 KB, in parallel]
+    D -->|same start| E[Hash the whole file, in parallel]
+    E -->|same content| F[Duplicates]
+    F --> G[You choose and confirm]
+    L --> G
+    G --> H[Check each file again]
+    H --> I[Move to the Trash]
+```
+
+Each step rules out files cheaply, so only likely duplicates are read in full. A file
+with a size of its own is never opened.
+
+| File | Job |
+|---|---|
+| `src/main.rs` | Opens the window, or runs as a command when given a folder |
+| `src/scan.rs` | Walks the folders, finds duplicates and the biggest files |
+| `src/clean.rs` | Decides which copy to keep, checks files again and moves them |
+| `src/progress.rs` | Progress and cancelling, shared between threads |
+| `src/system.rs` | Drives, protected folders, Trash and file manager for each system |
+| `src/gui.rs` | The window, built with [egui](https://github.com/emilk/egui) |
+
+**Threads.** The window runs on the main thread. Each scan or cleanup runs on a thread of
+its own and sends its result back through a channel, so the window stays responsive. Both
+sides share one `Progress`, made of atomic counters and a cancel flag.
+
+**Safety.** Just before a duplicate is moved, it and the copy being kept are read in full
+again. If either has changed or is gone, the file stays. A file from the biggest files list
+is moved only if its size and modification time are unchanged.
+
+## How Rayon helps
+
+Reading and hashing files is the heavy part of a scan, and each file can be hashed
+independently. [Rayon](https://github.com/rayon-rs/rayon) spreads that work over all
+processor cores. It takes one call, in `group_by_hash` in `src/scan.rs`:
+
+```rust
+let hashed: Vec<_> = files
+    .into_par_iter() // into_iter() would hash one file at a time
+    .map(|f| (hash_file(&f.path, limit, progress), f))
+    .collect();
+```
+
+- It runs twice per scan: for the first 16 KB of each candidate, then for whole files.
+- A core that finishes early takes files from a busy one (work stealing), which evens out
+  the load when file sizes differ.
+- The results are grouped on one thread afterwards, so the `HashMap` needs no lock.
+
+Median of 7 scans on an Apple M1 (8 cores), with test files where every file has one copy:
+
+| Test files | 1 thread | 8 threads | Speedup |
+|---|---|---|---|
+| 200 files of 5 MB | 0.73 s | 0.23 s | 3.2x |
+| 10,000 files of 20 KB | 0.75 s | 0.30 s | 2.5x |
+
+The files had just been written, so they were probably read from memory. Expect a smaller
+gain when the disk is the limit. To compare on your own files, set the thread count:
+
+```bash
+RAYON_NUM_THREADS=1 cargo run --release -- ~/Downloads
+```
+
+Walking the folders is not parallel. Moving files is one at a time on purpose, so each file
+is checked right before it goes.
 
 ## Giving it to others
 
